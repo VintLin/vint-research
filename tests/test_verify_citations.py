@@ -150,6 +150,30 @@ See [Docs](https://docs.python.org/3/) (`documented`).
         self.assertEqual(result.stats["checked_urls"], 2)
         self.assertEqual(result.stats["failed_urls"], 1)
 
+    def test_doi_check_and_suspicious_academic_title(self) -> None:
+        doi_report = (
+            VALID_REPORT
+            + "- Smith (2025). \"A Comprehensive Review of Widget Engines\".\n"
+            + "- [Real Paper](https://doi.org/10.1145/1234567.1234568)\n"
+        )
+
+        def fake_url(url: str, timeout: float) -> tuple[bool, str]:
+            return True, "HTTP 200"
+
+        def fake_doi(doi: str, timeout: float) -> tuple[bool, str]:
+            return False, "DOI HTTP 404"
+
+        result = vc.audit_markdown(
+            doi_report,
+            check_urls=True,
+            url_checker=fake_url,
+            doi_checker=fake_doi,
+        )
+        self.assertIn("invalid_doi", {i.code for i in result.errors})
+        self.assertIn("suspicious_citation", {i.code for i in result.warnings})
+        self.assertEqual(result.stats["checked_dois"], 1)
+        self.assertEqual(result.stats["failed_dois"], 1)
+
     def test_cli_json_and_strict_exit_codes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             report_path = Path(tmpdir) / "report.md"

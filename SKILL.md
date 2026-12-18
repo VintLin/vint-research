@@ -55,7 +55,7 @@ Execute phases in order. Satisfy each *Done when* check before advancing.
 ### Phase 1: Load Rules & Gather Primary Evidence
 1. Load [`references/core/evidence-and-citations.md`](references/core/evidence-and-citations.md) and the **single** matching `references/domains/<domain>.md` file.
 2. In `Standard` / `Deep` mode, also load [`references/core/parallel-orchestration.md`](references/core/parallel-orchestration.md) and fan out **2–5 independent subagents** (hard cap ≤7, no recursive spawning), including a dedicated **Adversarial / Counter-Evidence Hunter**. Use ~50% axis overlap to trigger cross-validation. If the host lacks subagents, execute the same axes sequentially with a dedicated counter-evidence pass.
-3. Require every collector to return primary URLs/paths, verbatim excerpts, access dates, and provenance tags (`measured`, `read-in-source`, `documented`, `screenshot`). For `github-and-code` candidate ranking, run [`scripts/score_repos.py`](scripts/score_repos.py).
+3. Require every collector to return primary URLs/paths, verbatim excerpts, access dates, and provenance tags (`measured`, `read-in-source`, `documented`, `screenshot`). Use domain scripts when applicable: [`scripts/score_repos.py`](scripts/score_repos.py) & [`scripts/inspect_repo.py`](scripts/inspect_repo.py) for `github-and-code`, or [`scripts/search_skills.py`](scripts/search_skills.py) for `skills-and-ecosystem`.
 
 *Done when*: primary sources are directly read/measured, counter-evidence is collected, and critical claims have ≥2 independent sources (or are explicitly marked `[Low Confidence]`).
 
@@ -92,5 +92,7 @@ Fix malformed links, duplicate citations, unsourced numeric/superlative claims, 
 - [`references/core/parallel-orchestration.md`](references/core/parallel-orchestration.md) — **Load at Phase 1 (`Standard`/`Deep`).** Subagent prompt templates, 50% overlap rule, adversarial hunter template, anti-recursion cap.
 - [`references/core/output-and-handoff.md`](references/core/output-and-handoff.md) — **Load at Phase 3.** Conclusion-first report template, Three-Signal comparison, `<500 words` Trusting Handoff template.
 - `references/domains/*.md` — **Load exactly 1 at Phase 1** per the Intent Routing table above.
-- [`scripts/verify_citations.py`](scripts/verify_citations.py) — **Run at Phase 4.** Deterministic Markdown citation, unsourced-claim, and required-section auditor (Python 3 stdlib).
-- [`scripts/score_repos.py`](scripts/score_repos.py) — **Run in `github-and-code` domain.** Deterministic `composite_score` ranking for candidate GitHub repositories (Python 3 stdlib).
+- [`scripts/verify_citations.py`](scripts/verify_citations.py) — **Run at Phase 4.** Deterministic Markdown citation, DOI, unsourced-claim, and required-section auditor (Python 3 stdlib).
+- [`scripts/score_repos.py`](scripts/score_repos.py) — **Run in `github-and-code`.** GitHub discovery (`--gh-search`), multi-file merge, and `composite_score` ranking (Python 3 stdlib).
+- [`scripts/inspect_repo.py`](scripts/inspect_repo.py) — **Run in `github-and-code`.** Read-only static file-tree, dependency, license, and symbol/implementation inspector (Python 3 stdlib).
+- [`scripts/search_skills.py`](scripts/search_skills.py) — **Run in `skills-and-ecosystem`.** `skills.sh` search with term-drop fallback, Gen/Socket/Snyk audit check, and Four-Gate vetting (Python 3 stdlib).

@@ -15,6 +15,7 @@ When comparing **≥3 technical candidates**, avoid unstructured prose walls or 
    - If the prompt already names the candidates and constraints, state your Items × Fields matrix upfront and proceed.
    - If the comparison set or primary trade-off is genuinely ambiguous, present the proposed Items × Fields matrix in one concise confirmation before launching parallel collectors.
 3. **Cell discipline:** Every matrix cell carries an inline citation + provenance tag (`documented` | `read-in-source` | `measured`). Mark missing verified data explicitly as `Not verified`—never backfill from memory.
+4. **Iterative extension (multi-turn):** When a follow-up asks to add new candidates (*add items*) or new evaluation axes (*add fields*), preserve all already-verified cells intact and run targeted collectors only for the newly added rows/columns before updating the recommendation.
 
 ---
 

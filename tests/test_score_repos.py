@@ -135,6 +135,44 @@ class ScoreReposTests(unittest.TestCase):
         wrapper = json.dumps({"items": [{"full_name": "a/three", "stargazers_count": 30}]})
         self.assertEqual(len(sr.load_records(wrapper)), 1)
 
+    def test_multi_file_merge_and_build_gh_query(self) -> None:
+        q = sr.build_gh_query("crdt editor", language="rust", min_stars=50, topic="crdt")
+        self.assertEqual(q, "crdt editor language:rust stars:>=50 topic:crdt")
+
+        batch1 = [
+            {
+                "repo_id": "org/alpha",
+                "stars": 800,
+                "forks": 50,
+                "pushed_at": "2026-12-01T00:00:00Z",
+                "license": "MIT",
+                "has_readme": True,
+                "relevance_score": 0.6,
+            }
+        ]
+        batch2 = [
+            {
+                "repo_id": "ORG/alpha",
+                "stars": 850,
+                "relevance_score": 0.9,
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p1 = Path(tmpdir) / "b1.json"
+            p2 = Path(tmpdir) / "b2.json"
+            p1.write_text(json.dumps(batch1), encoding="utf-8")
+            p2.write_text(json.dumps(batch2), encoding="utf-8")
+
+            buf = StringIO()
+            with redirect_stdout(buf):
+                code = sr.main([str(p1), str(p2), "--now", "2026-12-18T00:00:00Z", "--format", "json"])
+            self.assertEqual(code, 0)
+            merged = json.loads(buf.getvalue())
+            self.assertEqual(len(merged), 1)
+            self.assertEqual(merged[0]["stars"], 850)
+            self.assertEqual(merged[0]["relevance_score"], 0.9)
+            self.assertTrue(merged[0]["has_license"])
+
     def test_cli_markdown_and_jsonl_output(self) -> None:
         sample = [
             {

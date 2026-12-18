@@ -48,11 +48,11 @@ PASS: All deterministic citation and structural checks passed.
 
 | Domain Module (Loaded 1 at a Time) | Best For | Key Checks & Artifacts |
 | :--- | :--- | :--- |
-| **`github-and-code`** | OSS repo discovery, source audits, paper-to-code | Composite scoring (`score_repos.py`), shallow-clone source reading, reuse blueprint |
+| **`github-and-code`** | OSS repo discovery, source audits, paper-to-code | 7-strategy search, `score_repos.py` merge/ranking, `inspect_repo.py` static AST/deps/symbol audit |
 | **`ui-and-product`** | Component patterns, interaction flows, motion/ARIA | 4 reference classes, 6-dimension inspection, live DOM/animation measurement |
-| **`tech-and-architecture`** | Stack selection, benchmarks, RFCs, infra trade-offs | Items × Fields matrix, benchmark skepticism audit, migration & failure-mode risks |
+| **`tech-and-architecture`** | Stack selection, benchmarks, RFCs, infra trade-offs | Iterative Items × Fields matrix, benchmark skepticism audit, migration & failure-mode risks |
 | **`market-and-strategy`** | Competitors, pricing teardowns, industry due diligence | Hidden-assumption framing, private-company caveats, incentive & silence analysis |
-| **`skills-and-ecosystem`** | Finding and auditing Agent Skills & MCP tools | `skills.sh` leaderboard + `npx skills find`, Three-Gate quality bar, `SKILL.md` safety check |
+| **`skills-and-ecosystem`** | Finding and vetting Agent Skills & MCP tools | `search_skills.py` term-drop fallback, Gen/Socket/Snyk audit, Four-Gate quality bar |
 
 ## Quick Start
 
@@ -79,11 +79,17 @@ Use $vint-research in Deep mode to find and audit open-source GitHub repositorie
 Run the bundled deterministic scripts locally (Python 3.10+ stdlib only):
 
 ```bash
-# Audit citations, provenance tags, unsourced claims, and required sections
+# Audit citations, DOIs, provenance tags, unsourced claims, and required sections
 python3 scripts/verify_citations.py examples/report-sqlite-vs-duckdb-local-analytics.md --strict
 
-# Score and rank candidate GitHub repositories (relevance*0.4 + quality*0.35 + activity*0.25)
+# Discover, merge, and score GitHub repositories (relevance*0.4 + quality*0.35 + activity*0.25)
 python3 scripts/score_repos.py examples/sample-repos.jsonl --exclude-archived --format markdown
+
+# Inspect a local cloned repository statically (structure, license, dependencies, symbols)
+python3 scripts/inspect_repo.py . --deps --find "def rank_repos" --format markdown
+
+# Search skills.sh with term-drop fallback and Four-Gate + Gen/Socket/Snyk security vetting
+python3 scripts/search_skills.py "react performance" --audit --limit 10
 ```
 
 ## Architecture & Docs
@@ -92,7 +98,7 @@ python3 scripts/score_repos.py examples/sample-repos.jsonl --exclude-archived --
   - Entry router: [`SKILL.md`](./SKILL.md) (thin router with 7 hard rules, 5-domain intent table, and 3 depth tiers)
   - Core methodology (loaded by phase): [`references/core/evidence-and-citations.md`](./references/core/evidence-and-citations.md) · [`references/core/parallel-orchestration.md`](./references/core/parallel-orchestration.md) · [`references/core/output-and-handoff.md`](./references/core/output-and-handoff.md)
   - Domain modules (load exactly 1): [`github-and-code.md`](./references/domains/github-and-code.md) · [`ui-and-product.md`](./references/domains/ui-and-product.md) · [`tech-and-architecture.md`](./references/domains/tech-and-architecture.md) · [`market-and-strategy.md`](./references/domains/market-and-strategy.md) · [`skills-and-ecosystem.md`](./references/domains/skills-and-ecosystem.md)
-  - Deterministic scripts & evals: [`scripts/verify_citations.py`](./scripts/verify_citations.py) · [`scripts/score_repos.py`](./scripts/score_repos.py) · [`evals/evals.json`](./evals/evals.json)
+  - Deterministic scripts & evals: [`scripts/verify_citations.py`](./scripts/verify_citations.py) · [`scripts/score_repos.py`](./scripts/score_repos.py) · [`scripts/inspect_repo.py`](./scripts/inspect_repo.py) · [`scripts/search_skills.py`](./scripts/search_skills.py) · [`evals/evals.json`](./evals/evals.json)
 - **Requirements & Optional Capabilities**: Scripts require only **Python 3.10+** standard library. Live research benefits from web search/fetch; optional host tools (browser automation for live UI measurement, `gh` CLI for GitHub search, `npx skills` for skill lookup) are used automatically when available and degrade cleanly when absent.
 - **Boundaries (Not For)**: Single-fact lookups (e.g., *"what port does Postgres use?"*), writing or refactoring production code (the skill is strictly read-only on target repositories), or actions requiring paid signups/external form submissions.
 

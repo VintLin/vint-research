@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic GitHub repository scorer and ranker for vint-research.
+"""Deterministic GitHub repository discovery, merge, and composite scorer.
 
 Pure Python 3 standard library (zero third-party dependencies).
 
@@ -8,12 +8,15 @@ Formula:
     quality_score   = min(norm_log(stars)*0.3 + norm_log(forks)*0.2 + has_license*0.15 + has_readme*0.15 + not_archived*0.2, 1.0)
     composite_score = relevance * 0.40 + quality * 0.35 + activity * 0.25
 
-Supports JSON arrays, JSON objects with `repos`/`items`, and JSONL inputs,
-including both custom fields and GitHub API / `gh` CLI field names.
+Supports:
+- One or more JSON/JSONL input files (auto-merged & deduplicated by repo_id)
+- Reading from stdin (`-`)
+- Optional live discovery via authenticated `gh api search/repositories` (`--gh-search`)
 
 Usage:
     python3 scripts/score_repos.py candidates.jsonl --top 10 --format markdown
-    python3 scripts/score_repos.py candidates.json --exclude-archived --format jsonl -o ranked.jsonl
+    python3 scripts/score_repos.py batch1.jsonl batch2.jsonl --exclude-archived --format jsonl -o ranked.jsonl
+    python3 scripts/score_repos.py --gh-search "crdt text editor" --language rust --min-stars 100 --top 10
 """
 
 from __future__ import annotations
@@ -21,10 +24,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 MAX_LOG = math.log(100001.0)
 
@@ -137,21 +143,28 @@ def normalize_record(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def deduplicate(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Deduplicate records by case-insensitive repo_id; later entries win."""
-    latest_index: dict[str, int] = {}
+    """Deduplicate records by case-insensitive repo_id; later entries update earlier fields."""
+    merged_by_id: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
     passthrough: list[dict[str, Any]] = []
-    indexed: list[dict[str, Any]] = []
 
     for rec in records:
         rid = str(rec.get("repo_id", "")).strip().lower()
         if not rid:
             passthrough.append(rec)
             continue
-        latest_index[rid] = len(indexed)
-        indexed.append(rec)
+        if rid not in merged_by_id:
+            order.append(rid)
+            merged_by_id[rid] = dict(rec)
+        else:
+            prev = merged_by_id[rid]
+            combined = dict(prev)
+            for k, v in rec.items():
+                if v not in (None, "", [], {}):
+                    combined[k] = v
+            merged_by_id[rid] = combined
 
-    kept_indices = sorted(latest_index.values())
-    return [indexed[i] for i in kept_indices] + passthrough
+    return [merged_by_id[rid] for rid in order] + passthrough
 
 
 def compute_activity_score(rec: dict[str, Any], now: datetime) -> float:
@@ -201,13 +214,77 @@ def score_record(raw: dict[str, Any], now: datetime) -> dict[str, Any]:
     return rec
 
 
+def build_gh_query(
+    query: str,
+    *,
+    language: str | None = None,
+    min_stars: int | None = None,
+    topic: str | None = None,
+) -> str:
+    """Build qualified GitHub search query string."""
+    parts = [query.strip()]
+    if language:
+        parts.append(f"language:{language.strip()}")
+    if min_stars is not None and min_stars > 0:
+        parts.append(f"stars:>={min_stars}")
+    if topic:
+        parts.append(f"topic:{topic.strip()}")
+    return " ".join(p for p in parts if p)
+
+
+def search_github_via_gh(
+    query: str,
+    *,
+    language: str | None = None,
+    min_stars: int | None = None,
+    topic: str | None = None,
+    sort: str = "stars",
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """Query GitHub search API through authenticated `gh` CLI."""
+    if not shutil.which("gh"):
+        raise RuntimeError("`gh` CLI not found on PATH; install GitHub CLI or pass a JSON/JSONL file.")
+    qualified = build_gh_query(query, language=language, min_stars=min_stars, topic=topic)
+    per_page = min(max(limit, 1), 100)
+    params: dict[str, str | int] = {"q": qualified, "per_page": per_page}
+    if sort in ("stars", "forks", "updated"):
+        params["sort"] = sort
+        params["order"] = "desc"
+    endpoint = f"search/repositories?{urlencode(params)}"
+    proc = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True, timeout=30)
+    if proc.returncode != 0:
+        raise RuntimeError(f"gh api search failed: {proc.stderr.strip()}")
+    data = json.loads(proc.stdout)
+    items = data.get("items", []) if isinstance(data, dict) else []
+    mapped: list[dict[str, Any]] = []
+    for item in items[:limit]:
+        if not isinstance(item, dict):
+            continue
+        mapped.append(
+            {
+                "repo_id": item.get("full_name", ""),
+                "url": item.get("html_url", ""),
+                "description": item.get("description") or "",
+                "language": item.get("language") or "",
+                "stars": item.get("stargazers_count", 0),
+                "forks": item.get("forks_count", 0),
+                "open_issues": item.get("open_issues_count", 0),
+                "pushed_at": item.get("pushed_at"),
+                "license": item.get("license"),
+                "has_readme": bool(item.get("description")),
+                "archived": bool(item.get("archived", False)),
+                "relevance_score": 0.5,
+            }
+        )
+    return mapped
+
+
 def load_records(text: str) -> list[dict[str, Any]]:
     """Parse JSON array, JSON wrapper object (`repos`/`items`), or JSONL."""
     stripped = text.strip()
     if not stripped:
         return []
 
-    # Try full JSON first
     try:
         parsed = json.loads(stripped)
         if isinstance(parsed, list):
@@ -220,7 +297,6 @@ def load_records(text: str) -> list[dict[str, Any]]:
     except json.JSONDecodeError:
         pass
 
-    # Fall back to JSONL
     records: list[dict[str, Any]] = []
     for line_no, line in enumerate(stripped.splitlines(), start=1):
         line = line.strip()
@@ -295,12 +371,28 @@ def format_markdown(records: list[dict[str, Any]]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Compute composite_score (relevance*0.4 + quality*0.35 + activity*0.25) and rank GitHub repos."
+        description="Discover, merge, and score GitHub repos via composite_score (relevance*0.4 + quality*0.35 + activity*0.25)."
     )
     parser.add_argument(
-        "input",
-        help="Input JSON or JSONL file path, or '-' to read from stdin.",
+        "inputs",
+        nargs="*",
+        help="Input JSON/JSONL file path(s), or '-' for stdin.",
     )
+    parser.add_argument(
+        "--gh-search",
+        type=str,
+        default=None,
+        help="Discover candidate repos directly via `gh api search/repositories`.",
+    )
+    parser.add_argument("--language", type=str, default=None, help="Language qualifier for --gh-search.")
+    parser.add_argument("--topic", type=str, default=None, help="Topic qualifier for --gh-search.")
+    parser.add_argument(
+        "--sort",
+        choices=("stars", "forks", "updated", "best-match"),
+        default="stars",
+        help="Sort order for --gh-search (default: stars).",
+    )
+    parser.add_argument("--limit", type=int, default=30, help="Max results for --gh-search (default: 30).")
     parser.add_argument(
         "-o",
         "--output",
@@ -314,29 +406,10 @@ def main(argv: list[str] | None = None) -> int:
         default="markdown",
         help="Output format (default: markdown).",
     )
-    parser.add_argument(
-        "--top",
-        type=int,
-        default=None,
-        help="Limit output to top N ranked repositories.",
-    )
-    parser.add_argument(
-        "--min-stars",
-        type=int,
-        default=None,
-        help="Exclude repositories with fewer than N stars.",
-    )
-    parser.add_argument(
-        "--min-score",
-        type=float,
-        default=None,
-        help="Exclude repositories with composite_score below this threshold.",
-    )
-    parser.add_argument(
-        "--exclude-archived",
-        action="store_true",
-        help="Exclude archived repositories.",
-    )
+    parser.add_argument("--top", type=int, default=None, help="Limit output to top N ranked repositories.")
+    parser.add_argument("--min-stars", type=int, default=None, help="Exclude repos with fewer than N stars.")
+    parser.add_argument("--min-score", type=float, default=None, help="Exclude repos below composite_score.")
+    parser.add_argument("--exclude-archived", action="store_true", help="Exclude archived repositories.")
     parser.add_argument(
         "--now",
         type=str,
@@ -345,25 +418,46 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.input == "-":
-        raw_text = sys.stdin.read()
-    else:
-        path = Path(args.input)
-        if not path.is_file():
-            print(f"Error: input file not found: {path}", file=sys.stderr)
-            return 2
-        raw_text = path.read_text(encoding="utf-8")
+    if not args.inputs and not args.gh_search:
+        print("Error: provide at least one input file (or '-') or --gh-search.", file=sys.stderr)
+        return 2
 
     now = _parse_iso(args.now) if args.now else datetime.now(timezone.utc)
     if args.now and now is None:
         print(f"Error: invalid --now timestamp: {args.now}", file=sys.stderr)
         return 2
 
-    try:
-        records = load_records(raw_text)
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 2
+    records: list[dict[str, Any]] = []
+    if args.gh_search:
+        try:
+            records.extend(
+                search_github_via_gh(
+                    args.gh_search,
+                    language=args.language,
+                    min_stars=args.min_stars,
+                    topic=args.topic,
+                    sort=args.sort,
+                    limit=args.limit,
+                )
+            )
+        except RuntimeError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+    for src in args.inputs:
+        if src == "-":
+            raw_text = sys.stdin.read()
+        else:
+            path = Path(src)
+            if not path.is_file():
+                print(f"Error: input file not found: {path}", file=sys.stderr)
+                return 2
+            raw_text = path.read_text(encoding="utf-8")
+        try:
+            records.extend(load_records(raw_text))
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
 
     ranked = rank_repos(
         records,

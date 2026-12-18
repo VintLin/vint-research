@@ -80,6 +80,19 @@ QUANT_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 
+DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s)\]>\"']+)", re.IGNORECASE)
+
+SUSPICIOUS_TITLE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"['\"](?:A |An |The )?(?:Comprehensive|Complete|Systematic) (?:Review|Survey|Analysis) of [^'\"]+['\"]", re.IGNORECASE),
+        "Generic templated academic title without verifiable URL/DOI",
+    ),
+    (
+        re.compile(r"['\"](?:Recent|Current|Modern) (?:Advances|Developments|Trends) in [^'\"]+['\"]", re.IGNORECASE),
+        "Generic 'Advances/Trends' title without verifiable URL/DOI",
+    ),
+)
+
 
 @dataclass
 class Issue:
@@ -203,6 +216,29 @@ def check_url_live(url: str, timeout: float = 8.0) -> tuple[bool, str]:
     return False, "Unreachable"
 
 
+def check_doi_live(doi: str, timeout: float = 8.0) -> tuple[bool, str]:
+    """Verify a DOI resolves via doi.org content negotiation (free, no API key)."""
+    clean_doi = doi.strip().rstrip(".,;:")
+    url = f"https://doi.org/{parse.quote(clean_doi, safe='/')}"
+    req = request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.citationstyles.csl+json",
+            "User-Agent": "vint-research-citation-verifier/1.0",
+        },
+    )
+    try:
+        with request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200)
+            if 200 <= status < 400:
+                return True, f"DOI resolved (HTTP {status})"
+            return False, f"HTTP {status}"
+    except error.HTTPError as exc:
+        return False, f"DOI HTTP {exc.code}"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"DOI error: {exc}"
+
+
 def audit_markdown(
     content: str,
     path: str = "<memory>",
@@ -211,6 +247,7 @@ def audit_markdown(
     check_urls: bool = False,
     timeout: float = 8.0,
     url_checker: Callable[[str, float], tuple[bool, str]] = check_url_live,
+    doi_checker: Callable[[str, float], tuple[bool, str]] = check_doi_live,
 ) -> AuditReport:
     """Audit a Markdown research report deterministically."""
     report = AuditReport(path=path)
@@ -325,7 +362,7 @@ def audit_markdown(
             )
         )
 
-    # 3. Duplicate URL detection in Sources section
+    # 3. Duplicate URL detection & hallucinated academic title scan in Sources section
     duplicate_source_urls = 0
     if "sources" in found_sections:
         seen_in_sources: dict[str, int] = {}
@@ -337,6 +374,20 @@ def audit_markdown(
             ]
             line_no_md = MD_LINK_RE.sub("", line)
             urls_on_line.extend(u.rstrip(".,;:)") for u in BARE_URL_RE.findall(line_no_md))
+            has_doi_on_line = bool(DOI_RE.search(line))
+
+            if not urls_on_line and not has_doi_on_line:
+                for pat, reason in SUSPICIOUS_TITLE_PATTERNS:
+                    if pat.search(line):
+                        report.warnings.append(
+                            Issue(
+                                severity="warning",
+                                code="suspicious_citation",
+                                message=f"{reason}: {line.strip()[:90]}",
+                                line=line_no,
+                            )
+                        )
+                        break
 
             for url in urls_on_line:
                 if _validate_url(url) is not None:
@@ -403,9 +454,11 @@ def audit_markdown(
                     )
                 )
 
-    # 6. Optional live URL reachability check (once per unique URL)
+    # 6. Optional live URL & DOI reachability check (once per unique URL / DOI)
     checked_urls = 0
     failed_urls = 0
+    checked_dois = 0
+    failed_dois = 0
     if check_urls and all_urls:
         checked_cache: dict[str, tuple[bool, str]] = {}
         for line_no, url in all_urls:
@@ -426,6 +479,28 @@ def audit_markdown(
                     )
                 )
 
+    if check_urls:
+        seen_dois: set[str] = set()
+        for line_no, line in non_code:
+            for raw_doi in DOI_RE.findall(line):
+                doi = raw_doi.rstrip(".,;:")
+                key = doi.lower()
+                if key in seen_dois:
+                    continue
+                seen_dois.add(key)
+                checked_dois += 1
+                ok, detail = doi_checker(doi, timeout)
+                if not ok:
+                    failed_dois += 1
+                    report.errors.append(
+                        Issue(
+                            severity="error",
+                            code="invalid_doi",
+                            message=f"DOI resolution check failed ({detail}): {doi}",
+                            line=line_no,
+                        )
+                    )
+
     report.stats = {
         "total_url_mentions": len(all_urls),
         "unique_urls": len(seen_all_norm),
@@ -435,6 +510,8 @@ def audit_markdown(
         "unsourced_claim_warnings": unsourced_count,
         "checked_urls": checked_urls,
         "failed_urls": failed_urls,
+        "checked_dois": checked_dois,
+        "failed_dois": failed_dois,
         "sections_found": sorted(found_sections.keys()),
     }
     return report

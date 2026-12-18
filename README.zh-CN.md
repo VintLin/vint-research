@@ -48,11 +48,11 @@ PASS: All deterministic citation and structural checks passed.
 
 | 领域模块（每次仅加载 1 个） | 适用场景 | 专项方法与产物 |
 | :--- | :--- | :--- |
-| **`github-and-code`** | 开源仓发现、源码精读、论文找实现 | `score_repos.py` 综合评分、浅克隆精读源码、复用蓝图 |
+| **`github-and-code`** | 开源仓发现、源码精读、论文找实现 | 7 策略多路发现、`score_repos.py` 合并打分、`inspect_repo.py` 静态结构/依赖/符号审计 |
 | **`ui-and-product`** | 组件/交互/动效/无障碍设计调研 | 4 类异构参考源、6 维逐项检查、浏览器实测样式与动效 |
-| **`tech-and-architecture`** | 技术栈选型、Benchmark 核查、架构权衡 | Items × Fields 矩阵对比、厂商跑分祛魅、迁移与故障模式分析 |
+| **`tech-and-architecture`** | 技术栈选型、Benchmark 核查、架构权衡 | 可迭代 Items × Fields 矩阵、厂商跑分祛魅、迁移与故障模式分析 |
 | **`market-and-strategy`** | 竞品拆解、定价定位、行业/公司尽调 | 质疑隐藏假设、非上市公司估算标注、利益立场与沉默信号分析 |
-| **`skills-and-ecosystem`** | 发现与审计社区 Agent Skills / MCP 工具 | `skills.sh` 榜单 + `npx skills find`、三重质量门槛、`SKILL.md` 安全审查 |
+| **`skills-and-ecosystem`** | 发现与审计社区 Agent Skills / MCP 工具 | `search_skills.py` 降词回退检索、Gen/Socket/Snyk 安全审计、四重质量门槛 |
 
 ## 快速开始
 
@@ -79,11 +79,17 @@ npx skills add VintLin/vint-research
 本地运行内置确定性脚本（仅依赖 Python 3.10+ 标准库）：
 
 ```bash
-# 审计 Markdown 报告的引用 URL、重复链接、无源断言与 Skip/盲区完整性
+# 审计 Markdown 报告的引用 URL、DOI、重复链接、无源断言与 Skip/盲区完整性
 python3 scripts/verify_citations.py examples/report-sqlite-vs-duckdb-local-analytics.md --strict
 
-# 对候选 GitHub 仓库计算综合分（relevance*0.4 + quality*0.35 + activity*0.25）并排序
+# 发现、合并并对候选 GitHub 仓库计算综合分（relevance*0.4 + quality*0.35 + activity*0.25）
 python3 scripts/score_repos.py examples/sample-repos.jsonl --exclude-archived --format markdown
+
+# 只读静态审计本地克隆仓库（目录树、License、依赖清单与核心符号定位）
+python3 scripts/inspect_repo.py . --deps --find "def rank_repos" --format markdown
+
+# 检索 skills.sh（含降词回退排序）并核验 Gen/Socket/Snyk 安全审计与四重门槛
+python3 scripts/search_skills.py "react performance" --audit --limit 10
 ```
 
 ## 架构与文档
@@ -92,7 +98,7 @@ python3 scripts/score_repos.py examples/sample-repos.jsonl --exclude-archived --
   - 总入口：[`SKILL.md`](./SKILL.md)（7 条硬红线、5 领域路由表、3 档深度与阶段门禁）
   - 核心方法论（按阶段加载）：[`references/core/evidence-and-citations.md`](./references/core/evidence-and-citations.md) · [`references/core/parallel-orchestration.md`](./references/core/parallel-orchestration.md) · [`references/core/output-and-handoff.md`](./references/core/output-and-handoff.md)
   - 垂直领域模块（每次仅加载 1 个）：[`github-and-code.md`](./references/domains/github-and-code.md) · [`ui-and-product.md`](./references/domains/ui-and-product.md) · [`tech-and-architecture.md`](./references/domains/tech-and-architecture.md) · [`market-and-strategy.md`](./references/domains/market-and-strategy.md) · [`skills-and-ecosystem.md`](./references/domains/skills-and-ecosystem.md)
-  - 脚本与评测集：[`scripts/verify_citations.py`](./scripts/verify_citations.py) · [`scripts/score_repos.py`](./scripts/score_repos.py) · [`evals/evals.json`](./evals/evals.json)
+  - 脚本与评测集：[`scripts/verify_citations.py`](./scripts/verify_citations.py) · [`scripts/score_repos.py`](./scripts/score_repos.py) · [`scripts/inspect_repo.py`](./scripts/inspect_repo.py) · [`scripts/search_skills.py`](./scripts/search_skills.py) · [`evals/evals.json`](./evals/evals.json)
 - **运行要求与可选能力**：校验与评分脚本仅需 **Python 3.10+** 标准库（零第三方依赖）。实际调研需要联网检索能力；若宿主具备浏览器自动化工具、`gh` CLI 或 `npx skills`，会自动用于真机实测与仓库/Skill 检索，缺失时优雅降级。
 - **不适用边界**：不用于单一事实查询（如「PostgreSQL 默认端口是什么」）、不直接编写或修改目标项目业务代码（全程只读），也不注册付费账号或提交外部表单。
 
