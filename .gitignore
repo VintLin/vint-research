@@ -1,0 +1,20 @@
+# macOS / OS metadata
+.DS_Store
+Thumbs.db
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Temporary research scratch & logs
+scratch/
+tmp/
+*.log
+.env
+.env.*
