@@ -79,14 +79,17 @@ Use $vint-research in Deep mode to find and audit open-source GitHub repositorie
 Run the bundled deterministic scripts locally (Python 3.10+ stdlib only):
 
 ```bash
-# Audit citations, DOIs, provenance tags, unsourced claims, and required sections
+# Audit report citations, DOIs, provenance tags, unsourced claims, and required sections
 python3 scripts/verify_citations.py examples/report-sqlite-vs-duckdb-local-analytics.md --strict
+
+# Audit a <500-word Trusting Handoff Prompt (word cap, boundaries, zero chat back-references)
+python3 scripts/verify_citations.py examples/handoff-command-menu-implementation.md --handoff --strict
 
 # Discover, merge, and score GitHub repositories (relevance*0.4 + quality*0.35 + activity*0.25)
 python3 scripts/score_repos.py examples/sample-repos.jsonl --exclude-archived --format markdown
 
-# Inspect a local cloned repository statically (structure, license, dependencies, symbols)
-python3 scripts/inspect_repo.py . --deps --find "def rank_repos" --format markdown
+# Inspect a local cloned repo or Agent Skill statically (deps, symbols, prompt-injection & security scan)
+python3 scripts/inspect_repo.py . --deps --security-scan --find "def rank_repos" --format markdown
 
 # Search skills.sh with term-drop fallback and Four-Gate + Gen/Socket/Snyk security vetting
 python3 scripts/search_skills.py "react performance" --audit --limit 10

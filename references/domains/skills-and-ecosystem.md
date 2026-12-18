@@ -19,7 +19,10 @@ Load this module **only** when the research question involves discovering, compa
    npx skills find <specific-query> [--owner <owner>]
    ```
    **Why term-drop fallback matters:** `skills.sh` requires every query word to match, so an overly specific 3-word query can hide the best skill. Dropping one term at a time and ranking partial hits by `(matched_subqueries, best_rank, installs)` recovers high-signal matches without flooding noise.
-3. **Inspect the actual `SKILL.md` and `scripts/` (`read-in-source`):** Never recommend a skill solely from its name, description, or install badge—fetch or inspect its source repository before recommending.
+3. **Inspect the actual `SKILL.md` and `scripts/` (`read-in-source`):** Never recommend a skill solely from its name, description, or install badge—fetch or shallow-clone its repository into scratch space and run a read-only static security scan before recommending:
+   ```bash
+   python3 scripts/inspect_repo.py <scratch_dir>/skill-repo --security-scan --format markdown
+   ```
 
 ---
 

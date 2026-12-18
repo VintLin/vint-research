@@ -103,6 +103,7 @@ Write for a peer engineer who is equally capable—they just were not in this co
 ```
 
 ### Delivery Rule
+- Verify the saved handoff deterministically with `python3 scripts/verify_citations.py <handoff.md> --handoff --strict` (confirms `<500 words`, required `What we decided` / `Up to you` boundary, valid URLs, and zero conversational back-references).
 - Save the handoff prompt as a standalone Markdown file/artifact containing **only** the copy-pasteable prompt (omit any empty section).
 - Do **not** launch the implementing agent automatically unless explicitly requested, and do **not** duplicate the full prompt in chat.
 - Reply in chat with only the file link and **one sentence** noting what was left in `Up to you`.

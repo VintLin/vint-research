@@ -15,6 +15,7 @@ Checks:
 Usage:
     python3 scripts/verify_citations.py path/to/report.md
     python3 scripts/verify_citations.py path/to/report.md --check-urls --strict
+    python3 scripts/verify_citations.py path/to/handoff.md --handoff --strict
     python3 scripts/verify_citations.py path/to/report.md --json
 """
 
@@ -517,11 +518,193 @@ def audit_markdown(
     return report
 
 
+HANDOFF_SECTION_PATTERNS: dict[str, re.Pattern[str]] = {
+    "what_we_decided": re.compile(
+        r"^(what we decided|decisions?|已拍板|已确定|决策结论)\b",
+        re.IGNORECASE,
+    ),
+    "up_to_you": re.compile(
+        r"^(up to you|open questions|your call|交给你决定|开放项|自主决定)\b",
+        re.IGNORECASE,
+    ),
+}
+
+CONVERSATIONAL_BACKREF_RE = re.compile(
+    r"(?:\bas\s+(?:we\s+)?(?:discussed|talked\s+about|mentioned\s+earlier)\b"
+    r"|\bfrom\s+our\s+(?:chat|conversation|earlier\s+discussion)\b"
+    r"|\bthe\s+(?:first|second|third)\s+option\b"
+    r"|\boption\s+[123]\b"
+    r"|如前所述|如上讨论|刚才聊的|前面提到的)",
+    re.IGNORECASE,
+)
+
+# CJK characters count individually; Latin/numeric words count per token
+WORD_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[A-Za-z0-9_'-]+")
+
+
+def count_words(text: str) -> int:
+    """Count words accurately across English and CJK text."""
+    return len(WORD_TOKEN_RE.findall(text))
+
+
+def audit_handoff(
+    content: str,
+    path: str = "<memory>",
+    *,
+    max_words: int = 500,
+    check_urls: bool = False,
+    timeout: float = 8.0,
+    url_checker: Callable[[str, float], tuple[bool, str]] = check_url_live,
+) -> AuditReport:
+    """Audit a <500 words Trusting Handoff Prompt deterministically."""
+    report = AuditReport(path=path)
+    raw_lines = content.splitlines()
+    non_code = _strip_fenced_code(raw_lines)
+    sections = _parse_sections(non_code)
+
+    word_count = count_words(content)
+    if word_count >= max_words:
+        report.errors.append(
+            Issue(
+                severity="error",
+                code="handoff_too_long",
+                message=f"Handoff prompt has {word_count} words; must be strictly under {max_words} words.",
+            )
+        )
+
+    found: dict[str, dict[str, object]] = {}
+    for sec in sections:
+        title = str(sec["title"])
+        for key, pat in HANDOFF_SECTION_PATTERNS.items():
+            if pat.search(title) and key not in found:
+                found[key] = sec
+
+    labels = {"what_we_decided": "What we decided", "up_to_you": "Up to you"}
+    for key in ("what_we_decided", "up_to_you"):
+        if key not in found:
+            report.errors.append(
+                Issue(
+                    severity="error",
+                    code=f"missing_{key}",
+                    message=f"Handoff missing required boundary section: `{labels[key]}`.",
+                )
+            )
+        else:
+            meaningful = [
+                text.strip()
+                for _, text in found[key]["lines"]
+                if text.strip() and not text.strip().startswith("<!--")
+            ]
+            if not meaningful:
+                report.errors.append(
+                    Issue(
+                        severity="error",
+                        code=f"empty_{key}",
+                        message=f"Handoff section `{labels[key]}` is empty.",
+                        line=int(found[key]["line"]),
+                    )
+                )
+
+    all_urls: list[tuple[int, str]] = []
+    seen_norm: set[str] = set()
+    backref_hits = 0
+
+    for line_no, line in non_code:
+        if CONVERSATIONAL_BACKREF_RE.search(line):
+            backref_hits += 1
+            report.warnings.append(
+                Issue(
+                    severity="warning",
+                    code="conversational_backref",
+                    message=f"Handoff must stand alone without prior chat context: \"{line.strip()[:80]}\"",
+                    line=line_no,
+                )
+            )
+
+        for _, target in MD_LINK_RE.findall(line):
+            target_clean = target.strip()
+            if target_clean.startswith(("http://", "https://")):
+                err = _validate_url(target_clean)
+                if err:
+                    report.errors.append(
+                        Issue(severity="error", code="invalid_url", message=err, line=line_no)
+                    )
+                else:
+                    all_urls.append((line_no, target_clean))
+                    seen_norm.add(_normalize_url(target_clean))
+
+        line_no_md = MD_LINK_RE.sub("", line)
+        for bare in BARE_URL_RE.findall(line_no_md):
+            bare_clean = bare.rstrip(".,;:)")
+            err = _validate_url(bare_clean)
+            if err:
+                report.errors.append(
+                    Issue(severity="error", code="invalid_url", message=err, line=line_no)
+                )
+            else:
+                all_urls.append((line_no, bare_clean))
+                seen_norm.add(_normalize_url(bare_clean))
+
+    if not all_urls:
+        report.errors.append(
+            Issue(
+                severity="error",
+                code="no_urls",
+                message="Handoff prompt contains zero supporting HTTP(S) reference URLs.",
+            )
+        )
+
+    checked_urls = 0
+    failed_urls = 0
+    if check_urls and all_urls:
+        checked_cache: dict[str, tuple[bool, str]] = {}
+        for line_no, url in all_urls:
+            norm = _normalize_url(url)
+            if norm in checked_cache:
+                continue
+            checked_urls += 1
+            ok, detail = url_checker(url, timeout)
+            checked_cache[norm] = (ok, detail)
+            if not ok:
+                failed_urls += 1
+                report.errors.append(
+                    Issue(
+                        severity="error",
+                        code="dead_url",
+                        message=f"URL reachability check failed ({detail}): {url}",
+                        line=line_no,
+                    )
+                )
+
+    lower_doc = content.lower()
+    provenance_hits = sum(len(re.findall(rf"\b{re.escape(tag)}\b", lower_doc)) for tag in PROVENANCE_TAGS)
+
+    report.stats = {
+        "mode": "handoff",
+        "word_count": word_count,
+        "max_words": max_words,
+        "unique_urls": len(seen_norm),
+        "provenance_tag_mentions": provenance_hits,
+        "conversational_backrefs": backref_hits,
+        "checked_urls": checked_urls,
+        "failed_urls": failed_urls,
+        "sections_found": sorted(found.keys()),
+    }
+    return report
+
+
 def _format_human(report: AuditReport) -> str:
-    lines = [f"Citation Audit: {report.path}"]
+    is_handoff = report.stats.get("mode") == "handoff"
+    label = "Handoff Audit" if is_handoff else "Citation Audit"
+    lines = [f"{label}: {report.path}"]
+    extra = (
+        f" | {report.stats['word_count']}/{report.stats['max_words']} words"
+        if is_handoff
+        else ""
+    )
     lines.append(
-        f"Summary: {len(report.errors)} error(s), {len(report.warnings)} warning(s) "
-        f"| {report.stats['unique_urls']} unique URL(s) "
+        f"Summary: {len(report.errors)} error(s), {len(report.warnings)} warning(s)"
+        f"{extra} | {report.stats['unique_urls']} unique URL(s) "
         f"| {report.stats['provenance_tag_mentions']} provenance tag(s)"
     )
     if report.errors:
@@ -561,6 +744,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Do not treat a missing `Couldn't check` section as an error.",
     )
     parser.add_argument(
+        "--handoff",
+        action="store_true",
+        help="Audit a standalone <500-word Trusting Handoff Prompt instead of a full report.",
+    )
+    parser.add_argument(
+        "--max-words",
+        type=int,
+        default=500,
+        help="Strict upper word bound for --handoff mode (default: 500).",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="Exit non-zero if any warnings are present in addition to errors.",
@@ -578,13 +772,22 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     content = args.report.read_text(encoding="utf-8")
-    result = audit_markdown(
-        content,
-        path=str(args.report),
-        allow_no_gaps=args.allow_no_gaps,
-        check_urls=args.check_urls,
-        timeout=args.timeout,
-    )
+    if args.handoff:
+        result = audit_handoff(
+            content,
+            path=str(args.report),
+            max_words=args.max_words,
+            check_urls=args.check_urls,
+            timeout=args.timeout,
+        )
+    else:
+        result = audit_markdown(
+            content,
+            path=str(args.report),
+            allow_no_gaps=args.allow_no_gaps,
+            check_urls=args.check_urls,
+            timeout=args.timeout,
+        )
 
     if args.as_json:
         payload = {

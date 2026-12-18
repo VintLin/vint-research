@@ -82,11 +82,14 @@ npx skills add VintLin/vint-research
 # 审计 Markdown 报告的引用 URL、DOI、重复链接、无源断言与 Skip/盲区完整性
 python3 scripts/verify_citations.py examples/report-sqlite-vs-duckdb-local-analytics.md --strict
 
+# 审计 <500 词 Trusting Handoff Prompt（词数上限、决策/开放边界、零对话回指）
+python3 scripts/verify_citations.py examples/handoff-command-menu-implementation.md --handoff --strict
+
 # 发现、合并并对候选 GitHub 仓库计算综合分（relevance*0.4 + quality*0.35 + activity*0.25）
 python3 scripts/score_repos.py examples/sample-repos.jsonl --exclude-archived --format markdown
 
-# 只读静态审计本地克隆仓库（目录树、License、依赖清单与核心符号定位）
-python3 scripts/inspect_repo.py . --deps --find "def rank_repos" --format markdown
+# 只读静态审计本地克隆仓库或第三方 Skill（依赖清单、符号定位与防提示词注入/安全扫描）
+python3 scripts/inspect_repo.py . --deps --security-scan --find "def rank_repos" --format markdown
 
 # 检索 skills.sh（含降词回退排序）并核验 Gen/Socket/Snyk 安全审计与四重门槛
 python3 scripts/search_skills.py "react performance" --audit --limit 10

@@ -74,11 +74,13 @@ Execute phases in order. Satisfy each *Done when* check before advancing.
 *Done when*: the first paragraph states the recommendation, all claims carry provenance and links, and `Skip` + `Couldn't check` are present.
 
 ### Phase 4: Deterministic Verification (`Standard` / `Deep`)
-Run the zero-dependency citation and structure auditor on saved reports:
+Run the zero-dependency citation and structure auditor on saved reports or handoffs:
 
 ```bash
 python3 scripts/verify_citations.py <path-to-report.md>
-# Optional live HTTP reachability check when network access is available:
+# Validate <500 words Trusting Handoff Prompts:
+python3 scripts/verify_citations.py <path-to-handoff.md> --handoff --strict
+# Optional live HTTP + DOI reachability check when network access is available:
 python3 scripts/verify_citations.py <path-to-report.md> --check-urls
 ```
 
@@ -92,7 +94,7 @@ Fix malformed links, duplicate citations, unsourced numeric/superlative claims, 
 - [`references/core/parallel-orchestration.md`](references/core/parallel-orchestration.md) — **Load at Phase 1 (`Standard`/`Deep`).** Subagent prompt templates, 50% overlap rule, adversarial hunter template, anti-recursion cap.
 - [`references/core/output-and-handoff.md`](references/core/output-and-handoff.md) — **Load at Phase 3.** Conclusion-first report template, Three-Signal comparison, `<500 words` Trusting Handoff template.
 - `references/domains/*.md` — **Load exactly 1 at Phase 1** per the Intent Routing table above.
-- [`scripts/verify_citations.py`](scripts/verify_citations.py) — **Run at Phase 4.** Deterministic Markdown citation, DOI, unsourced-claim, and required-section auditor (Python 3 stdlib).
+- [`scripts/verify_citations.py`](scripts/verify_citations.py) — **Run at Phase 4.** Deterministic citation, DOI, unsourced-claim, section, and `--handoff` (<500 words) auditor (Python 3 stdlib).
 - [`scripts/score_repos.py`](scripts/score_repos.py) — **Run in `github-and-code`.** GitHub discovery (`--gh-search`), multi-file merge, and `composite_score` ranking (Python 3 stdlib).
-- [`scripts/inspect_repo.py`](scripts/inspect_repo.py) — **Run in `github-and-code`.** Read-only static file-tree, dependency, license, and symbol/implementation inspector (Python 3 stdlib).
+- [`scripts/inspect_repo.py`](scripts/inspect_repo.py) — **Run in `github-and-code` / `skills-and-ecosystem`.** Read-only static file-tree, dependency, license, symbol, and `--security-scan` inspector (Python 3 stdlib).
 - [`scripts/search_skills.py`](scripts/search_skills.py) — **Run in `skills-and-ecosystem`.** `skills.sh` search with term-drop fallback, Gen/Socket/Snyk audit check, and Four-Gate vetting (Python 3 stdlib).

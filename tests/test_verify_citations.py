@@ -174,6 +174,44 @@ See [Docs](https://docs.python.org/3/) (`documented`).
         self.assertEqual(result.stats["checked_dois"], 1)
         self.assertEqual(result.stats["failed_dois"], 1)
 
+    def test_handoff_valid_and_invalid_cases(self) -> None:
+        good_handoff = """# Build Keyboard Palette
+
+We need a fast Cmd+K menu for power users.
+
+## What we decided
+- Instant open (0ms enter transition), backed by [WAI-ARIA APG](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/) (`documented`).
+
+## Up to you
+- Pick the fuzzy scorer and spacing tokens.
+"""
+        ok_res = vc.audit_handoff(good_handoff)
+        self.assertTrue(ok_res.ok, ok_res.errors)
+        self.assertEqual(ok_res.warnings, [])
+        self.assertLess(ok_res.stats["word_count"], 500)
+
+        # Too long + missing Up to you + conversational backref
+        bad_handoff = (
+            "# Handoff\n\nAs discussed, pick option 2.\n\n## What we decided\n"
+            + ("word " * 510)
+            + "\nSee [Docs](https://docs.python.org/3/).\n"
+        )
+        bad_res = vc.audit_handoff(bad_handoff)
+        err_codes = {i.code for i in bad_res.errors}
+        warn_codes = {i.code for i in bad_res.warnings}
+        self.assertIn("handoff_too_long", err_codes)
+        self.assertIn("missing_up_to_you", err_codes)
+        self.assertIn("conversational_backref", warn_codes)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hp = Path(tmpdir) / "handoff.md"
+            hp.write_text(good_handoff, encoding="utf-8")
+            buf = StringIO()
+            with redirect_stdout(buf):
+                code = vc.main([str(hp), "--handoff", "--strict"])
+            self.assertEqual(code, 0)
+            self.assertIn("Handoff Audit:", buf.getvalue())
+
     def test_cli_json_and_strict_exit_codes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             report_path = Path(tmpdir) / "report.md"

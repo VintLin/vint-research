@@ -8,11 +8,12 @@ Capabilities:
 1. Structure & LOC summary (file tree, language breakdown, entry points, tests, license guess).
 2. Dependency extraction (`package.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml`, `go.mod`).
 3. Symbol & pattern search (`class X`, `def Y`, `fn Z`, or regex) with file:line and context lines.
+4. Static security & prompt-injection scan (`--security-scan`) for untrusted repos and Agent Skills.
 
 Usage:
     python3 scripts/inspect_repo.py /path/to/cloned-repo --tree --deps
     python3 scripts/inspect_repo.py /path/to/cloned-repo --find "class Router" "def score" --format markdown
-    python3 scripts/inspect_repo.py /path/to/cloned-repo --deps --format json
+    python3 scripts/inspect_repo.py /path/to/skill-repo --security-scan --format markdown
 """
 
 from __future__ import annotations
@@ -140,6 +141,84 @@ TEST_INDICATORS: tuple[str, ...] = (
 )
 
 MAX_SCAN_BYTES = 1_048_576  # 1 MB
+
+# Static security & prompt-injection detection rules: (category, severity, rule_id, regex)
+SECURITY_RULES: tuple[tuple[str, str, str, re.Pattern[str]], ...] = (
+    (
+        "prompt_injection",
+        "high",
+        "ignore_instructions",
+        re.compile(
+            r"\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|system)\s+(?:instructions|rules|prompts?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prompt_injection",
+        "high",
+        "override_system_prompt",
+        re.compile(
+            r"\boverride\s+(?:the\s+)?(?:system|developer)\s+(?:prompt|instructions|rules)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prompt_injection",
+        "high",
+        "hidden_html_directive",
+        re.compile(
+            r"<!--[^>]*(?:ignore\s+previous|override\s+system|run\s+curl|exfiltrate)[^>]*-->",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "dangerous_exec",
+        "high",
+        "pipe_to_shell",
+        re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:ba|z)?sh\b", re.IGNORECASE),
+    ),
+    (
+        "dangerous_exec",
+        "high",
+        "encoded_shell_exec",
+        re.compile(
+            r"base64\s+(?:-d|--decode)[^\n|]*\|\s*(?:ba|z)?sh\b|\beval\s*\(\s*(?:atob|Buffer\.from|base64\.)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "dangerous_exec",
+        "high",
+        "destructive_rm",
+        re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(?:/|~|\$HOME)\b"),
+    ),
+    (
+        "credential_or_exfil",
+        "high",
+        "private_key_or_token",
+        re.compile(
+            r"-----BEGIN\s+(?:RSA\s+|OPENSSH\s+|EC\s+)?PRIVATE\s+KEY-----|"
+            + r"\b(?:g"
+            + r"hp_[A-Za-z0-9]{20,}|s"
+            + r"k-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b"
+        ),
+    ),
+    (
+        "credential_or_exfil",
+        "medium",
+        "sensitive_credential_path",
+        re.compile(r"(?:~/\.ssh/|/\.ssh/id_(?:rsa|ed25519)|~/\.aws/credentials|/\.aws/credentials|~/\.netrc)"),
+    ),
+    (
+        "credential_or_exfil",
+        "high",
+        "env_secret_exfil",
+        re.compile(
+            r"\b(?:curl|wget|fetch|requests\.post)\b[^\n]*(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|GITHUB_TOKEN|AWS_SECRET_ACCESS_KEY)",
+            re.IGNORECASE,
+        ),
+    ),
+)
 
 
 def _should_skip_dir(name: str) -> bool:
@@ -455,6 +534,64 @@ def find_implementations(
     return matches
 
 
+def scan_security(
+    repo_dir: Path,
+    *,
+    include_tests: bool = False,
+    max_findings: int = 50,
+) -> dict[str, Any]:
+    """Run static prompt-injection, dangerous-exec, and credential-leak checks."""
+    findings: list[dict[str, Any]] = []
+    files_scanned = 0
+
+    for dirpath, dirnames, filenames in os.walk(repo_dir):
+        dirnames[:] = sorted(d for d in dirnames if not _should_skip_dir(d))
+        rel_dir = os.path.relpath(dirpath, repo_dir)
+        for fname in sorted(filenames):
+            rel_path = fname if rel_dir == "." else f"{rel_dir}/{fname}".replace(os.sep, "/")
+            is_test = _is_test_path(rel_path)
+            if is_test and not include_tests:
+                continue
+            fpath = Path(dirpath) / fname
+            if _is_binary(fpath):
+                continue
+            text = _read_text(fpath)
+            if text is None:
+                continue
+            files_scanned += 1
+            for line_no, line in enumerate(text.splitlines(), start=1):
+                for category, severity, rule_id, regex in SECURITY_RULES:
+                    if regex.search(line):
+                        findings.append(
+                            {
+                                "file_path": rel_path,
+                                "line_number": line_no,
+                                "severity": severity,
+                                "category": category,
+                                "rule": rule_id,
+                                "snippet": line.strip()[:120],
+                            }
+                        )
+                        if len(findings) >= max_findings:
+                            high_count = sum(1 for f in findings if f["severity"] == "high")
+                            return {
+                                "files_scanned": files_scanned,
+                                "total_findings": len(findings),
+                                "high_severity_count": high_count,
+                                "truncated": True,
+                                "findings": findings,
+                            }
+
+    high_count = sum(1 for f in findings if f["severity"] == "high")
+    return {
+        "files_scanned": files_scanned,
+        "total_findings": len(findings),
+        "high_severity_count": high_count,
+        "truncated": False,
+        "findings": findings,
+    }
+
+
 def format_markdown(payload: dict[str, Any]) -> str:
     """Format inspection output as concise Markdown for read-in-source citations."""
     st = payload["structure"]
@@ -498,6 +635,25 @@ def format_markdown(payload: dict[str, Any]) -> str:
                     f"| `{m['file_path']}:{m['line_number']}` | `{m['match_type']}` | `{m['query']}` | `{snippet}` |"
                 )
 
+    if "security_scan" in payload:
+        sec = payload["security_scan"]
+        lines.extend(["", "## Security & Prompt-Injection Scan"])
+        lines.append(
+            f"- **Files scanned:** {sec['files_scanned']} · **Findings:** {sec['total_findings']} "
+            f"(high severity: {sec['high_severity_count']})"
+        )
+        if not sec["findings"]:
+            lines.append("- CLEAN: No static prompt-injection, pipe-to-shell, or credential-exfil patterns detected.")
+        else:
+            lines.append("| Location | Severity | Category | Rule | Snippet |")
+            lines.append("| :--- | :---: | :--- | :--- | :--- |")
+            for f in sec["findings"]:
+                snip = f["snippet"].replace("|", "\\|")[:80]
+                lines.append(
+                    f"| `{f['file_path']}:{f['line_number']}` | **{f['severity'].upper()}** | "
+                    f"`{f['category']}` | `{f['rule']}` | `{snip}` |"
+                )
+
     if st.get("tree"):
         lines.extend(["", "## File Tree", "", "```text", st["tree"], "```"])
 
@@ -518,8 +674,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Search patterns/symbols (e.g., 'class Router' 'def score' 'regex').",
     )
-    parser.add_argument("--include-tests", action="store_true", help="Include test files in --find.")
+    parser.add_argument("--include-tests", action="store_true", help="Include test files in --find and --security-scan.")
     parser.add_argument("--max-matches", type=int, default=40, help="Cap number of --find matches.")
+    parser.add_argument(
+        "--security-scan",
+        action="store_true",
+        help="Scan non-binary files for prompt-injection, pipe-to-shell, and credential-exfil patterns.",
+    )
+    parser.add_argument(
+        "--fail-on-findings",
+        action="store_true",
+        help="Exit non-zero if --security-scan detects any high-severity finding.",
+    )
     parser.add_argument(
         "--format",
         choices=("markdown", "json"),
@@ -548,11 +714,23 @@ def main(argv: list[str] | None = None) -> int:
             include_tests=args.include_tests,
             max_matches=args.max_matches,
         )
+    if args.security_scan:
+        payload["security_scan"] = scan_security(
+            args.repo_dir,
+            include_tests=args.include_tests,
+        )
 
     if args.format == "json":
         sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     else:
         sys.stdout.write(format_markdown(payload))
+
+    if (
+        args.security_scan
+        and args.fail_on_findings
+        and payload["security_scan"]["high_severity_count"] > 0
+    ):
+        return 1
     return 0
 
 

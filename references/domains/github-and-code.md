@@ -62,9 +62,9 @@ Never pick a repository on star count alone—high-star repos are often stale, o
 **Summarizing a README is not code research.** Every shortlisted repository must be verified with `read-in-source` evidence:
 
 1. **Shallow-clone outside the target project** (`git clone --depth 1 <url> <scratch_dir>`).
-2. **Run [`scripts/inspect_repo.py`](../../scripts/inspect_repo.py)** to map structure, license, dependencies, and target symbols without executing any repo code:
+2. **Run [`scripts/inspect_repo.py`](../../scripts/inspect_repo.py)** to map structure, license, dependencies, target symbols, and static security/prompt-injection red flags without executing any repo code:
    ```bash
-   python3 scripts/inspect_repo.py <scratch_dir>/repo --tree --deps --find "class Router" "def score" --format markdown
+   python3 scripts/inspect_repo.py <scratch_dir>/repo --tree --deps --security-scan --find "class Router" "def score" --format markdown
    ```
 3. **Read core source files directly** (prioritize core algorithm/engine modules and entry points first; skip CI/lint/changelog noise) and record five checks per repo:
    - **Architecture & data flow:** `entry_point` → `core_module` → key functions (`file:line`).
